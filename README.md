@@ -1,5 +1,7 @@
 # KromaLab
 
+[![CI](https://github.com/Alex-Avant/KromaLab/actions/workflows/ci.yml/badge.svg)](https://github.com/Alex-Avant/KromaLab/actions/workflows/ci.yml)
+
 Editor de tramas de semitono (halftone) para impresión DTF — todo en tu navegador, sin servidores, sin subir nada.
 
 KromaLab es un laboratorio de **tramas de semitono (halftone)** diseñado para impresión **DTF (Direct to Film)** y otras aplicaciones de impresión. Permite generar tramas de alta calidad calibradas por LPI, ángulo, forma de punto y contraste, y exportarlas como PNG o TIFF 1-bit listas para imprimir.
@@ -18,13 +20,13 @@ KromaLab es un laboratorio de **tramas de semitono (halftone)** diseñado para i
 
 ### Requisitos
 
-- Node.js 20+
+- Node.js 22.6+ (los tests usan `--experimental-transform-types`)
 - Un navegador moderno con soporte para **WebGPU** o **WebGL2** (Chrome, Edge, Safari)
 
 ### Desarrollo local
 
 ```bash
-git clone https://github.com/anomalyco/KromaLab.git
+git clone https://github.com/Alex-Avant/KromaLab.git
 cd KromaLab
 npm install
 npm run dev
@@ -36,12 +38,12 @@ Abre `http://localhost:3000` en tu navegador.
 
 | Comando | Descripción |
 |---------|-------------|
-| `npm run dev` | Servidor de desarrollo en `http://localhost:3001` |
-| `npm run build` | Construcción de producción para producción |
+| `npm run dev` | Servidor de desarrollo en `http://localhost:3000` |
+| `npm run build` | Construcción de producción |
 | `npm start` | Servidor de producción (requiere `npm run build` previo) |
 | `npm run lint` | Ejecuta ESLint |
 | `npm test` | Ejecuta la suite de pruebas unitarias |
-| `npm run test:e2e` | Ejecuta pruebas de extremo a extremo en Playwright |
+| `npm run test:e2e` | Ejecuta las pruebas de extremo a extremo (exportación incluida) |
 
 ## Cómo funciona
 
@@ -76,41 +78,29 @@ kromalab/
 ├── src/
 │   ├── app/                 # Rutas de Next.js (App Router)
 │   │   ├── herramientas/semitonos-dtf/  # Editor principal
-│   │   ├── guias/              # Guías de uso
-│   │   └── pro/                # Página Pro
+│   │   ├── guias/           # Guías de uso
+│   │   └── pro/             # Página Pro
 │   ├── components/
-│   │   ├── editor/             # Componentes del editor (canvas, controles, sliders)
-│   │   ├── editor/controls/    # Controles individuales (LPI, ángulo, forma, etc.)
-│   │   └── site/               # Componentes del sitio (header, footer, CMYK)
+│   │   ├── editor/          # Componentes del editor (canvas, controles, sliders)
+│   │   │   └── controls/    # Controles individuales (LPI, ángulo, forma, etc.)
+│   │   └── site/            # Componentes del sitio (header, footer, CMYK)
 │   ├── lib/
-│   │   └── halftone/           # Motor de semitonos (core)
-│   │       ├── engine-core.ts  # Núcleo WebGL2
-+│   │       ├── webgpu-renderer.ts # Renderizador WebGPU
-│   │       ├── renderer.ts     # Fábrica de renderizadores
-│   │       ├── wgsl.ts         # Shader compute (WebGPU)
-│   │       ├── glsl.ts         # Shader GLSL (WebGL2)
-│   │       ├── worker-client.ts, worker.ts
-│   │       ├── worker-client.ts # Cliente del motor (worker / inline)
-│   │       ├── load-image.ts   # Carga y decodificación de imágenes
-│   │       ├── types.ts        # Tipos y constantes
-│   │       ├── types.ts        # Tipos y constantes
-│   │       ├── engine-core.ts  # Núcleo WebGL2
-│   │       ├── webgpu-renderer.ts # Renderizador WebGPU
-│   │       ├── renderer.ts     # Fábrica de renderizadores
-│   │       ├── wgsl.ts         # Shader compute (WebGPU)
-│   │       ├── glsl.ts         # Shader GLSL (WebGL2)
-│   │       ├── worker-client.ts # Cliente del motor (worker / inline)
-│   │       ├── worker.ts       # Lógica del worker
-│   │       ├── load-image.ts   # Carga y decodificación de imágenes
-│   │       ├── types.ts        # Tipos y constantes
-│   │       ├── histogram.ts    # Cálculo de histograma
-│   │       ├── export-render.ts # Exportación por tiles
-│   │       ├── export-render.ts # Exportación por tiles
-│   │       └── tiff.ts         # Escritor TIFF 1-bit
-│   ├── store/                  # Zustand store del estado del editor
-│   └── app/                    # App Router de Next.js
+│   │   └── halftone/        # Motor de semitonos (core)
+│   │       ├── engine-core.ts       # Núcleo WebGL2
+│   │       ├── webgpu-renderer.ts   # Renderizador WebGPU
+│   │       ├── renderer.ts          # Fábrica de renderizadores
+│   │       ├── wgsl.ts              # Shader compute (WebGPU)
+│   │       ├── glsl.ts              # Shader GLSL (WebGL2)
+│   │       ├── worker-client.ts     # Cliente del motor (worker / inline)
+│   │       ├── worker.ts            # Lógica del worker
+│   │       ├── load-image.ts        # Carga y decodificación de imágenes
+│   │       ├── types.ts             # Tipos y constantes
+│   │       ├── histogram.ts         # Cálculo de histograma
+│   │       ├── export-render.ts     # Exportación por tiles
+│   │       └── tiff.ts              # Escritor TIFF 1-bit
+│   └── store/               # Zustand store del estado del editor
+├── tests/                   # Pruebas unitarias y de extremo a extremo
 ├── public/
-│   └── ...
 └── ...
 ```
 

@@ -1,17 +1,32 @@
 /* ------------------------------------------------------------------ */
 /* GLSL del motor de semitonos — escrito a mano y documentado.         */
 /*                                                                     */
-/* Pipeline: por cada fragmento se muestrea la imagen original, se     */
-/* aplica la curva de tinta (gamma → contraste → umbral → inversión),  */
-/* se rota el espacio a la rejilla de trama (ángulo) y se evalúa la    */
-/* forma de punto dentro de su célula. La salida es tinta blanca con   */
-/* canal alfa (lista para composición sobre prenda o película DTF).    */
+/* Pipeline: por cada fragmento se localiza su celda de trama (rejilla */
+/* rotada en coordenadas de imagen), se toma UNA muestra tonal en el   */
+/* centro de la celda y se dibuja el punto con esa cobertura. Así todos */
+/* los fragmentos de una celda comparten tamaño y color, y la geometría*/
+/* del punto no se deforma con el detalle local.                       */
 /*                                                                     */
-/* Trama AM (modulación de amplitud): el radio del punto es           */
-/* proporcional a la raíz de la cobertura — área ∝ tinta.              */
+/* La rejilla se define en coordenadas de imagen (arriba→abajo) para   */
+/* que WebGL2 y WebGPU compartan ángulo y fase. El suavizado de borde  */
+/* es antialiasing de 1.5 px, no desenfoque.                           */
 /* ------------------------------------------------------------------ */
 
-import { DOT_RADIUS_SCALE } from "@/lib/halftone/types";
+import {
+  DIAMOND_CLIP_START,
+  DIAMOND_COMPENSATION_A,
+  DIAMOND_COMPENSATION_B,
+  DOT_RADIUS_SCALE,
+  ELLIPSE_CLIP_START,
+  ELLIPSE_COMPENSATION_A,
+  ELLIPSE_COMPENSATION_B,
+  HIGHLIGHT_FADE,
+  ROUND_CLIP_START,
+  ROUND_COMPENSATION_A,
+  ROUND_COMPENSATION_B,
+  SHAPE_CORNER_DIST,
+  SOLID_START,
+} from "@/lib/halftone/types";
 
 export const VERTEX_SOURCE = /* glsl */ `#version 300 es
 // Triángulo de pantalla completa sin atributos (gl_VertexID).
@@ -50,13 +65,26 @@ float luma(vec3 c) {
 }
 
 void main() {
-  // Coordenadas absolutas: suma del origen del tile + posición del fragmento.
-  vec2 px = gl_FragCoord.xy + uTileOrigin;
+  // gl_FragCoord es inferior→superior; la rejilla se define en coordenadas
+  // de imagen (superior→inferior) para coincidir con WebGPU.
+  vec2 glPx = gl_FragCoord.xy + uTileOrigin;
+  vec2 q = vec2(glPx.x, uResolution.y - glPx.y);
 
-  // 1) Muestra de la imagen original. La textura se sube sin flip (orden
-  //    superior→inferior), pero gl_FragCoord es inferior→superior: se
-  //    invierte V para que la imagen no salga en espejo vertical.
-  vec2 uv = vec2(px.x / uResolution.x, 1.0 - px.y / uResolution.y);
+  float c = cos(uAngle);
+  float s = sin(uAngle);
+  vec2 p = vec2(c * q.x - s * q.y, s * q.x + c * q.y);
+
+  // Celda y centro. El centro se transforma de vuelta al espacio de imagen
+  // para muestrear la imagen una sola vez por celda.
+  vec2 cellIndex = floor(p / uCellSize);
+  vec2 f = p / uCellSize - cellIndex - 0.5;
+  vec2 centerP = (cellIndex + 0.5) * uCellSize;
+  vec2 centerQ = vec2(
+    c * centerP.x + s * centerP.y,
+    -s * centerP.x + c * centerP.y
+  );
+
+  vec2 uv = clamp(centerQ / uResolution, vec2(0.0), vec2(1.0));
   vec3 src = texture(uImage, uv).rgb;
   float lum = luma(src);
   // Color del punto: original (modo color) o tinta uniforme (grises/DTF).
@@ -68,27 +96,26 @@ void main() {
   ink = clamp(ink, 0.0, 1.0);
   if (uInvert) ink = 1.0 - ink;
 
-  // Cobertura de tinta blanca: la oscuridad de la imagen genera punto.
+  // Cobertura de tinta: la oscuridad de la imagen genera punto.
   float coverage = 1.0 - ink;
   // Umbral mínimo: recorta puntos residuales en altas luces (ruido).
   coverage = (coverage - uMinThreshold) / max(1.0 - uMinThreshold, 1e-4);
   coverage = clamp(coverage, 0.0, 1.0);
 
-  // 3) Rejilla de células rotada por el ángulo de trama.
-  float c = cos(uAngle);
-  float s = sin(uAngle);
-  vec2 p = mat2(c, -s, s, c) * px;
-  vec2 f = fract(p / uCellSize) - 0.5; // [-0.5, 0.5] dentro de la célula
-
-  // Suavizado de borde: ~1.5 px nominales, normalizado a la célula.
+  // Suavizado de borde: ~1.5 px nominales, normalizado a la celda.
   float edge = 1.5 / max(uCellSize, 2.0);
+  // Sin puntos residuales en blancos: el punto se desvanece con la cobertura.
+  float fade = smoothstep(0.0, ${HIGHLIGHT_FADE.toFixed(4)}, coverage);
+  // Cerca del negro los puntos se fusionan hasta cubrir la celda entera.
+  float solid = smoothstep(${SOLID_START.toFixed(2)}, 1.0, coverage);
 
   if (uShape == 3) {
     // LÍNEA: banda horizontal de altura ∝ cobertura.
-    float hh = 0.5 * coverage;
+    float hh = mix(0.5 * coverage, 0.5 + edge, solid);
     float band = abs(f.y);
     float a = 1.0 - smoothstep(hh - edge, hh + edge, band);
-    if (uHardEdge) a = (band <= hh) ? 1.0 : 0.0;
+    a *= fade;
+    if (uHardEdge) a = (a >= 0.5) ? 1.0 : 0.0;
     fragColor = vec4(inkColor, a);
     if (uBgAlpha > 0.5) {
       fragColor.rgb = mix(uBgColor, inkColor, a);
@@ -99,9 +126,31 @@ void main() {
 
   // Área del punto ∝ cobertura, compensada por la geometría.
   float radiusScale = ${DOT_RADIUS_SCALE.round.toFixed(9)};
-  if (uShape == 1) radiusScale = ${DOT_RADIUS_SCALE.ellipse.toFixed(9)};
-  else if (uShape == 2) radiusScale = ${DOT_RADIUS_SCALE.diamond.toFixed(1)};
-  float rr = radiusScale * sqrt(coverage);
+  float cornerDist = ${SHAPE_CORNER_DIST.round.toFixed(9)};
+  if (uShape == 1) {
+    radiusScale = ${DOT_RADIUS_SCALE.ellipse.toFixed(9)};
+    cornerDist = ${SHAPE_CORNER_DIST.ellipse.toFixed(9)};
+  } else if (uShape == 2) {
+    radiusScale = ${DOT_RADIUS_SCALE.diamond.toFixed(1)};
+    cornerDist = ${SHAPE_CORNER_DIST.diamond.toFixed(9)};
+  }
+  float baseRr = radiusScale * sqrt(coverage);
+  if (uShape == 0 && coverage > ${ROUND_CLIP_START}) {
+    // El redondo pierde las esquinas al tocar los bordes de la celda; se
+    // compensa el radio para que la cobertura efectiva siga al tono.
+    float xr = coverage - ${ROUND_CLIP_START};
+    baseRr = 1.0 + ${ROUND_COMPENSATION_A} * xr + ${ROUND_COMPENSATION_B} * xr * xr;
+  } else if (uShape == 1 && coverage > ${ELLIPSE_CLIP_START}) {
+    // La elipse se recorta antes contra la celda; se compensa su radio
+    // para que la cobertura efectiva siga al tono.
+    float xc = coverage - ${ELLIPSE_CLIP_START};
+    baseRr = 1.0 + ${ELLIPSE_COMPENSATION_A} * xc + ${ELLIPSE_COMPENSATION_B} * xc * xc;
+  } else if (uShape == 2 && coverage > ${DIAMOND_CLIP_START}) {
+    // El diamante toca los bordes de la celda al 50 %; misma compensación.
+    float xd = coverage - ${DIAMOND_CLIP_START};
+    baseRr = ${Math.SQRT1_2.toFixed(9)} + ${DIAMOND_COMPENSATION_A} * xd + ${DIAMOND_COMPENSATION_B} * xd * xd;
+  }
+  float rr = mix(baseRr, cornerDist + edge, solid);
 
   // 4) Distancia normalizada al centro de la célula según la forma.
   float dist;
@@ -118,6 +167,7 @@ void main() {
 
   // 5) Cobertura suave del punto.
   float a = 1.0 - smoothstep(rr - edge, rr + edge, dist);
+  a *= fade;
 
   // Tinta blanca separada: umbral 50% sobre la trama continua (1-bit).
   if (uHardEdge) a = (a >= 0.5) ? 1.0 : 0.0;

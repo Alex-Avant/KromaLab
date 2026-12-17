@@ -1,14 +1,33 @@
 /* ------------------------------------------------------------------ */
 /* WGSL del motor de semitonos — compute shader, escrito a mano y      */
-/* documentado. Espejo exacto del fragment shader GLSL (glsl.ts):      */
-/* una invocación por píxel de salida, trama AM con las cuatro formas  */
-/* de punto, curva de tinta y composición de fondo.                    */
+/* documentado. Espejo del fragment shader GLSL (glsl.ts): una         */
+/* invocación por píxel de salida, muestreo tonal por celda, trama AM  */
+/* con las cuatro formas de punto, curva de tinta y composición de     */
+/* fondo.                                                              */
+/*                                                                     */
+/* WebGPU usa origen superior; el GLSL convierte a las mismas          */
+/* coordenadas de imagen para compartir ángulo y fase. Se usa el       */
+/* centro del píxel (+0.5) para coincidir con gl_FragCoord.            */
 /*                                                                     */
 /* El resultado se escribe en una texture_storage rgba8unorm y un      */
-/* render pass trivial lo presenta en el lienzo (premultiplied alpha). */
+/* render pass trivial la presenta en el lienzo (premultiplied alpha). */
 /* ------------------------------------------------------------------ */
 
-import { DOT_RADIUS_SCALE } from "@/lib/halftone/types";
+import {
+  DIAMOND_CLIP_START,
+  DIAMOND_COMPENSATION_A,
+  DIAMOND_COMPENSATION_B,
+  DOT_RADIUS_SCALE,
+  ELLIPSE_CLIP_START,
+  ELLIPSE_COMPENSATION_A,
+  ELLIPSE_COMPENSATION_B,
+  HIGHLIGHT_FADE,
+  ROUND_CLIP_START,
+  ROUND_COMPENSATION_A,
+  ROUND_COMPENSATION_B,
+  SHAPE_CORNER_DIST,
+  SOLID_START,
+} from "@/lib/halftone/types";
 
 export const HALFTONE_COMPUTE_WGSL = /* wgsl */ `
 // Uniforms del motor (ver webgpu-renderer.ts para el layout de bytes).
@@ -41,14 +60,25 @@ fn luma(c: vec3<f32>) -> f32 {
 
 @compute @workgroup_size(8, 8)
 fn halftone(@builtin(global_invocation_id) gid: vec3<u32>) {
-  // Coordenadas absolutas: origen del tile + invocación.
-  let px = vec2<f32>(gid.xy) + u.tileOrigin;
+  // Centro del píxel en coordenadas de imagen (arriba→abajo), igual que
+  // gl_FragCoord convertido en el shader WebGL2.
+  let q = vec2<f32>(gid.xy) + u.tileOrigin + vec2<f32>(0.5);
 
-  // 1) Muestra de la imagen original. En compute no existe textureSample
-  //    (requiere derivadas): se usa textureSampleLevel con LOD 0. La
-  //    invocación fuera de la resolución se limita a los bordes, sin
-  //    return temprano (el flujo debe ser uniforme para la muestra).
-  let uv = clamp(px / u.resolution, vec2<f32>(0.0), vec2<f32>(1.0));
+  let c = cos(u.angle);
+  let s = sin(u.angle);
+  let p = vec2<f32>(c * q.x - s * q.y, s * q.x + c * q.y);
+
+  // Celda y centro: una muestra tonal por celda, compartida por todos sus
+  // fragmentos, para que el punto conserve su geometría.
+  let cellIndex = floor(p / u.cellSize);
+  let f = p / u.cellSize - cellIndex - vec2<f32>(0.5);
+  let centerP = (cellIndex + vec2<f32>(0.5)) * u.cellSize;
+  let centerQ = vec2<f32>(
+    c * centerP.x + s * centerP.y,
+    -s * centerP.x + c * centerP.y
+  );
+
+  let uv = clamp(centerQ / u.resolution, vec2<f32>(0.0), vec2<f32>(1.0));
   let src = textureSampleLevel(img, samp, uv, 0.0).rgb;
   let lum = luma(src);
   // Color del punto: original (modo color) o tinta uniforme (grises/DTF).
@@ -61,38 +91,57 @@ fn halftone(@builtin(global_invocation_id) gid: vec3<u32>) {
   ink = clamp(ink, 0.0, 1.0);
   if (u.invert != 0u) { ink = 1.0 - ink; }
 
-  // Cobertura de tinta blanca: la oscuridad genera punto.
+  // Cobertura de tinta: la oscuridad genera punto.
   var coverage = 1.0 - ink;
   // Umbral mínimo: recorta puntos residuales en altas luces.
   coverage = (coverage - u.minThreshold) / max(1.0 - u.minThreshold, 1e-4);
   coverage = clamp(coverage, 0.0, 1.0);
 
-  // 3) Rejilla de células rotada por el ángulo de trama.
-  let c = cos(u.angle);
-  let s = sin(u.angle);
-  let p = vec2<f32>(c * px.x - s * px.y, s * px.x + c * px.y);
-  let f = fract(p / u.cellSize) - vec2<f32>(0.5, 0.5);
-
   // Suavizado de borde: ~1.5 px nominales.
   let edge = 1.5 / max(u.cellSize, 2.0);
+  // Sin puntos residuales en blancos.
+  let fade = smoothstep(0.0, ${HIGHLIGHT_FADE.toFixed(4)}, coverage);
+  // Cerca del negro los puntos se fusionan hasta cubrir la celda entera.
+  let solid = smoothstep(${SOLID_START.toFixed(2)}, 1.0, coverage);
 
   var a: f32;
   if (u.shape == 3u) {
     // LÍNEA: banda horizontal de altura ∝ cobertura.
-    let hh = 0.5 * coverage;
+    let hh = mix(0.5 * coverage, 0.5 + edge, solid);
     let band = abs(f.y);
     a = 1.0 - smoothstep(hh - edge, hh + edge, band);
-    if (u.hardEdge != 0u) { a = select(0.0, 1.0, band <= hh); }
+    a = a * fade;
+    if (u.hardEdge != 0u) { a = select(0.0, 1.0, a >= 0.5); }
   } else {
     // 4) Distancia normalizada al centro de la célula según la forma.
     // La escala hace que el área del punto siga la cobertura para cada forma.
     var radiusScale = ${DOT_RADIUS_SCALE.round.toFixed(9)};
+    var cornerDist = ${SHAPE_CORNER_DIST.round.toFixed(9)};
     if (u.shape == 1u) {
       radiusScale = ${DOT_RADIUS_SCALE.ellipse.toFixed(9)};
+      cornerDist = ${SHAPE_CORNER_DIST.ellipse.toFixed(9)};
     } else if (u.shape == 2u) {
       radiusScale = ${DOT_RADIUS_SCALE.diamond.toFixed(1)};
+      cornerDist = ${SHAPE_CORNER_DIST.diamond.toFixed(9)};
     }
-    let rr = radiusScale * sqrt(coverage);
+    var baseRr = radiusScale * sqrt(coverage);
+    if (u.shape == 0u && coverage > ${ROUND_CLIP_START}) {
+      // El redondo pierde las esquinas al tocar los bordes de la celda; se
+      // compensa el radio para que la cobertura efectiva siga al tono.
+      let xr = coverage - ${ROUND_CLIP_START};
+      baseRr = 1.0 + ${ROUND_COMPENSATION_A} * xr + ${ROUND_COMPENSATION_B} * xr * xr;
+    } else if (u.shape == 1u && coverage > ${ELLIPSE_CLIP_START}) {
+      // La elipse se recorta antes contra la celda; se compensa su radio
+      // para que la cobertura efectiva siga al tono.
+      let xc = coverage - ${ELLIPSE_CLIP_START};
+      baseRr = 1.0 + ${ELLIPSE_COMPENSATION_A} * xc + ${ELLIPSE_COMPENSATION_B} * xc * xc;
+    } else if (u.shape == 2u && coverage > ${DIAMOND_CLIP_START}) {
+      // El diamante toca los bordes de la celda al 50 %; misma compensación.
+      let xd = coverage - ${DIAMOND_CLIP_START};
+      baseRr = ${Math.SQRT1_2.toFixed(9)} + ${DIAMOND_COMPENSATION_A} * xd + ${DIAMOND_COMPENSATION_B} * xd * xd;
+    }
+    let rr = mix(baseRr, cornerDist + edge, solid);
+
     var dist: f32;
     if (u.shape == 1u) {
       // ELIPSE: comprimida en Y → punto en cadena.
@@ -106,6 +155,7 @@ fn halftone(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     // 5) Cobertura suave del punto.
     a = 1.0 - smoothstep(rr - edge, rr + edge, dist);
+    a = a * fade;
     // Tinta blanca separada: umbral 50% (1-bit).
     if (u.hardEdge != 0u) { a = select(0.0, 1.0, a >= 0.5); }
   }

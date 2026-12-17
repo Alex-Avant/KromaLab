@@ -137,8 +137,12 @@ test("la textura se sube sin flip y el shader invierte V", () => {
     "UNPACK_FLIP_Y_WEBGL debe quedar en 0 (textura en orden superior→inferior)"
   );
   assert.ok(
-    FRAGMENT_SOURCE.includes("1.0 - px.y / uResolution.y"),
-    "el shader debe invertir V al muestrear"
+    FRAGMENT_SOURCE.includes("uResolution.y - glPx.y"),
+    "el shader debe trabajar en coordenadas de imagen (arriba→abajo)"
+  );
+  assert.ok(
+    FRAGMENT_SOURCE.includes("vec2 cellIndex = floor(p / uCellSize)"),
+    "el shader debe muestrear por celda"
   );
 });
 

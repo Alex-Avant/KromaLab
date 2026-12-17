@@ -18,6 +18,47 @@ export const DOT_RADIUS_SCALE: Record<DotShape, number> = {
   line: 1,
 };
 
+/**
+ * Distancia al vértice de la celda para cada forma en unidades de `dist`.
+ * Se usa para fusionar los puntos y cubrir la celda por completo cerca del
+ * negro (si no, quedan agujeros transparentes en las esquinas).
+ */
+export const SHAPE_CORNER_DIST: Record<DotShape, number> = {
+  round: Math.SQRT2,
+  ellipse: Math.hypot(1, 1.82),
+  diamond: Math.SQRT2,
+  line: 0.5,
+};
+
+/** Cobertura desde la que los puntos se fusionan hacia el negro sólido. */
+export const SOLID_START = 0.95;
+
+/** Cobertura por debajo de la cual el punto se desvanece (sin puntos residuales). */
+export const HIGHLIGHT_FADE = 0.02;
+
+/**
+ * La elipse es más ancha que la celda a partir de ~43 % de cobertura: su
+ * área queda recortada por los bordes. Este ajuste cuadrático compensa el
+ * radio para que la cobertura efectiva siga al tono (validado en tests).
+ */
+export const ELLIPSE_CLIP_START = 0.43;
+export const ELLIPSE_COMPENSATION_A = 1.44;
+export const ELLIPSE_COMPENSATION_B = 0.284;
+
+/** El diamante toca los bordes de la celda al 50 % de cobertura. */
+export const DIAMOND_CLIP_START = 0.5;
+export const DIAMOND_COMPENSATION_A = 0.579;
+export const DIAMOND_COMPENSATION_B = 0.997;
+
+/**
+ * El redondo toca los bordes de la celda a ~78,5 % de cobertura; su área
+ * pierde las esquinas. Se compensa el radio con un ajuste cuadrático para
+ * que la cobertura efectiva siga al tono hasta la fusión en negro.
+ */
+export const ROUND_CLIP_START = 0.785;
+export const ROUND_COMPENSATION_A = 0.602;
+export const ROUND_COMPENSATION_B = 3.7;
+
 export type InkMode = "luminance" | "white";
 
 /** Procesamiento tonal: color original o escala de grises. */

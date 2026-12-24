@@ -3,8 +3,6 @@
 /* Sin dependencias de DOM/WebGL — testeable en Node.                  */
 /* ------------------------------------------------------------------ */
 
-export type DotShape = "round" | "ellipse" | "diamond" | "line";
-
 /**
  * Escala del radio de cada forma para que el área del punto sea
  * aproximadamente proporcional a la cobertura de tinta. En coordenadas
@@ -66,6 +64,12 @@ export type ColorMode = "color" | "grayscale";
 
 export type GarmentBg = "transparent" | "black" | "white";
 
+/** Algoritmo de trama: AM (punto por celda) o Bayer (ordered dithering). */
+export type ScreenAlgorithm = "am" | "bayer";
+
+/** Tamaño de la matriz de umbrales de Bayer. */
+export type BayerSize = 2 | 4 | 8;
+
 export type HalftoneSettings = {
   /** Frecuencia de trama en líneas por pulgada (10–120). */
   lpi: number;
@@ -87,6 +91,10 @@ export type HalftoneSettings = {
   colorMode: ColorMode;
   /** Fondo de la vista de prueba. */
   bg: GarmentBg;
+    /** Algoritmo de trama activo. */
+  algorithm: ScreenAlgorithm;
+  /** Tamaño de matriz Bayer (solo con algorithm = "bayer"). */
+  bayerSize: BayerSize;
 };
 
 export const LPI_MIN = 10;
@@ -141,6 +149,8 @@ export const DEFAULT_SETTINGS: HalftoneSettings = {
   mode: "luminance",
   colorMode: "color",
   bg: "transparent",
+  algorithm: "am",
+  bayerSize: 4,
 };
 
 /** Ángulos con snap visual en el slider (15/45/75). */
@@ -266,7 +276,39 @@ export function resolveInkColor(settings: HalftoneSettings): {
   }
   return { useSourceColor: false, dotColor: DOT_BLACK };
 }
+export const ALGORITHM_LABELS: Record<ScreenAlgorithm, string> = {
+  am: "Trama AM",
+  bayer: "Bayer",
+};
 
+/**
+ * Matriz de umbrales de Bayer (ordered dithering), recursiva:
+ * M2 = [[0,2],[3,1]] y M2n = [[4M, 4M+2],[4M+3, 4M+1]].
+ * Contiene los valores 0..n²-1, cada uno exactamente una vez.
+ */
+export function bayerMatrix(size: BayerSize): number[][] {
+  let m = [
+    [0, 2],
+    [3, 1],
+  ];
+  while (m.length < size) {
+    const n = m.length;
+    const next: number[][] = Array.from({ length: n * 2 }, () =>
+      new Array<number>(n * 2).fill(0)
+    );
+    for (let y = 0; y < n; y++) {
+      for (let x = 0; x < n; x++) {
+        const v = m[y][x] * 4;
+        next[y][x] = v;
+        next[y][x + n] = v + 2;
+        next[y + n][x] = v + 3;
+        next[y + n][x + n] = v + 1;
+      }
+    }
+    m = next;
+  }
+  return m;
+};
 export const BG_LABELS: Record<GarmentBg, string> = {
   transparent: "Transparente",
   black: "Prenda negra",

@@ -27,7 +27,17 @@ import {
   ROUND_COMPENSATION_B,
   SHAPE_CORNER_DIST,
   SOLID_START,
+  bayerMatrix,
+  type BayerSize,
 } from "@/lib/halftone/types";
+
+/** Literal WGSL de umbrales Bayer normalizados, generado desde types.ts. */
+function bayerArrayWgsl(size: BayerSize): string {
+  const vals = bayerMatrix(size)
+    .flat()
+    .map((v) => ((v + 0.5) / (size * size)).toFixed(6));
+  return `const BAYER${size}: array<f32, ${size * size}> = array<f32, ${size * size}>(${vals.join(", ")});`;
+}
 
 export const HALFTONE_COMPUTE_WGSL = /* wgsl */ `
 // Uniforms del motor (ver webgpu-renderer.ts para el layout de bytes).
@@ -46,7 +56,14 @@ struct Uniforms {
   hardEdge    : u32,         // salida 1-bit (canal de tinta separada)
   bgAlpha     : f32,         // 1 = fondo opaco, 0 = transparente
   useSourceColor : u32,      // 1 = el punto conserva el color original
+  algorithm   : u32,         // 0=AM 1=Bayer
+  bayerSize   : u32,         // 2, 4 u 8
 };
+
+// Umbrales Bayer normalizados (generados desde bayerMatrix en types.ts).
+${bayerArrayWgsl(2)}
+${bayerArrayWgsl(4)}
+${bayerArrayWgsl(8)}
 
 @group(0) @binding(0) var img : texture_2d<f32>;
 @group(0) @binding(1) var samp : sampler;
@@ -78,7 +95,9 @@ fn halftone(@builtin(global_invocation_id) gid: vec3<u32>) {
     -s * centerP.x + c * centerP.y
   );
 
-  let uv = clamp(centerQ / u.resolution, vec2<f32>(0.0), vec2<f32>(1.0));
+  // Bayer muestrea por píxel; AM, una sola vez por celda.
+  let sampleQ = select(centerQ, q, u.algorithm == 1u);
+  let uv = clamp(sampleQ / u.resolution, vec2<f32>(0.0),vec2<f32>(1.0));
   let src = textureSampleLevel(img, samp, uv, 0.0).rgb;
   let lum = luma(src);
   // Color del punto: original (modo color) o tinta uniforme (grises/DTF).
@@ -104,8 +123,20 @@ fn halftone(@builtin(global_invocation_id) gid: vec3<u32>) {
   // Cerca del negro los puntos se fusionan hasta cubrir la celda entera.
   let solid = smoothstep(${SOLID_START.toFixed(2)}, 1.0, coverage);
 
+  
   var a: f32;
-  if (u.shape == 3u) {
+  if (u.algorithm == 1u) {
+    // Ordered dithering: tinta si la cobertura supera el umbral Bayer
+    // del píxel. Sin fade ni fusión: el umbral cuida blancos y negros.
+    let px = vec2<i32>(floor(q));
+    let n = i32(u.bayerSize);
+    let idx = (px.y % n) * n + (px.x % n);
+    var t: f32;
+    if (n == 2) { t = BAYER2[idx]; }
+    else if (n == 4) { t = BAYER4[idx]; }
+    else { t = BAYER8[idx]; }
+    a = select(0.0, 1.0, coverage > t);
+  } else if (u.shape == 3u) {
     // LÍNEA: banda horizontal de altura ∝ cobertura.
     let hh = mix(0.5 * coverage, 0.5 + edge, solid);
     let band = abs(f.y);

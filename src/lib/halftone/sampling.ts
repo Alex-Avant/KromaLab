@@ -20,6 +20,8 @@ import {
   ROUND_COMPENSATION_B,
   SHAPE_CORNER_DIST,
   SOLID_START,
+  bayerMatrix,
+  type BayerSize,
   type DotShape,
 } from "@/lib/halftone/types";
 
@@ -210,3 +212,32 @@ export function dotArea(
   }
   return sum / (steps * steps);
 }
+/** Umbral Bayer normalizado en (0, 1) para el píxel (x, y). */
+export function bayerThreshold(x: number, y: number, size: BayerSize): number {
+  const m = bayerMatrix(size);
+  const px = ((x % size) + size) % size;
+  const py = ((y % size) + size) % size;
+  return (m[py][px] + 0.5) / (size * size);
+}
+
+/** Alfa Bayer: tinta si la cobertura supera el umbral del píxel. */
+export function bayerAlpha(
+  coverage: number,
+  x: number,
+  y: number,
+  size: BayerSize
+): number {
+  return coverage > bayerThreshold(x, y, size) ? 1 : 0;
+}
+
+/** Cobertura efectiva de una tesela Bayer completa para un tono dado. */
+export function bayerCoverage(coverage: number, size: BayerSize): number {
+  let ink = 0;
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      ink += bayerAlpha(coverage, x, y, size);
+    }
+  }
+  return ink / (size * size);
+};
+

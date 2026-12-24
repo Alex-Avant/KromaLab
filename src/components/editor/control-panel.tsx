@@ -2,6 +2,7 @@
 
 import * as React from "react";
 
+import { AlgorithmControl } from "@/components/editor/controls/algorithm-control";
 import { LpiControl } from "@/components/editor/controls/lpi-control";
 import { AngleControl } from "@/components/editor/controls/angle-control";
 import { ShapeControl } from "@/components/editor/controls/shape-control";
@@ -64,7 +65,8 @@ export function ControlPanel() {
       </div>
 
       <PresetStrip />
-
+      <AlgorithmControl />
+  
       <LpiControl />
       <ShapeControl />
       <ColorModeControl />

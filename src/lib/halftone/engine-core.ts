@@ -22,6 +22,8 @@ const BG_COLORS: Record<GarmentBg, [number, number, number, number]> = {
 
 const SHAPE_INT = { round: 0, ellipse: 1, diamond: 2, line: 3 } as const;
 
+const ALGORITHM_INT = { am: 0, bayer: 1 } as const;   // junto a SHAPE_INT
+
 function compile(
   gl: WebGL2RenderingContext,
   type: number,
@@ -40,6 +42,8 @@ function compile(
 }
 
 export type EngineUniforms = {
+  uAlgorithm: WebGLUniformLocation;
+  uBayerSize: WebGLUniformLocation;
   uImage: WebGLUniformLocation;
   uResolution: WebGLUniformLocation;
   uTileOrigin: WebGLUniformLocation;
@@ -126,6 +130,8 @@ export class HalftoneEngineCore implements HalftoneRenderer {
       uBgAlpha: loc("uBgAlpha"),
       uDotColor: loc("uDotColor"),
       uSourceColor: loc("uSourceColor"),
+      uAlgorithm: loc("uAlgorithm"),
+      uBayerSize: loc("uBayerSize"),
     };
 
     gl.activeTexture(gl.TEXTURE0);
@@ -208,6 +214,8 @@ export class HalftoneEngineCore implements HalftoneRenderer {
   gl.uniform1f(u.uBgAlpha, bg[3]);
   gl.uniform3f(u.uDotColor, dot[0], dot[1], dot[2]);
   gl.uniform1i(u.uSourceColor, useSourceColor ? 1 : 0);
+  gl.uniform1i(u.uAlgorithm, ALGORITHM_INT[settings.algorithm]);
+  gl.uniform1i(u.uBayerSize, settings.bayerSize);
 
   // `setBitmap` desvincula la textura tras subirla. Hay que enlazarla de
   // nuevo en cada render o el shader muestrea la textura por defecto y la

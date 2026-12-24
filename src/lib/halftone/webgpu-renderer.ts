@@ -35,6 +35,8 @@ const BG_COLORS: Record<string, [number, number, number, number]> = {
 };
 const SHAPE_INT = { round: 0, ellipse: 1, diamond: 2, line: 3 } as const;
 
+const ALGORITHM_INT = { am: 0, bayer: 1 } as const;
+
 /** Layout de bytes del struct Uniforms de wgsl.ts (alineado a WGSL). */
 const UNIFORM_SIZE = 96;
 const OFFSETS = {
@@ -52,6 +54,8 @@ const OFFSETS = {
   hardEdge: 72,
   bgAlpha: 76,
   sourceColor: 80,
+  algorithm: 84,
+  bayerSize: 88,
 } as const;
 
 type RendererParts = {
@@ -279,7 +283,10 @@ export class WebGPURenderer implements HalftoneRenderer {
     uints[OFFSETS.hardEdge / 4] = hardEdge ? 1 : 0;
     uints[OFFSETS.sourceColor / 4] = useSourceColor ? 1 : 0;
     floats[OFFSETS.bgAlpha / 4] = bg[3];
+    uints[OFFSETS.algorithm / 4]=   ALGORITHM_INT[settings.algorithm];
+    uints[OFFSETS.bayerSize / 4] = settings.bayerSize;
     device.queue.writeBuffer(this.uniformBuffer, 0, floats.buffer);
+
 
     const sampler = device.createSampler({
       magFilter: "linear",

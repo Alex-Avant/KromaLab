@@ -26,7 +26,17 @@ import {
   ROUND_COMPENSATION_B,
   SHAPE_CORNER_DIST,
   SOLID_START,
+  bayerMatrix,
+  type BayerSize,
 } from "@/lib/halftone/types";
+
+/** Literal GLSL de umbrales Bayer normalizados, generado desde types.ts. */
+function bayerArrayGlsl(size: BayerSize): string {
+  const vals = bayerMatrix(size)
+    .flat()
+    .map((v) => ((v + 0.5) / (size * size)).toFixed(6));
+  return `const float BAYER${size}[${size * size}] = float[${size * size}](${vals.join(", ")});`;
+}
 
 export const VERTEX_SOURCE = /* glsl */ `#version 300 es
 // Triángulo de pantalla completa sin atributos (gl_VertexID).
@@ -56,7 +66,13 @@ uniform vec3      uBgColor;    // color de fondo de la vista de prueba
 uniform float     uBgAlpha;    // 1 = fondo opaco, 0 = transparente
 uniform vec3      uDotColor;   // color de la tinta (blanco DTF)
 uniform bool      uSourceColor; // true = el punto conserva el color original
+uniform int       uAlgorithm;   // 0=AM 1=Bayer
+uniform int       uBayerSize;   // 2, 4 u 8
 
+// Umbrales Bayer normalizados (generados desde bayerMatrix en types.ts).
+${bayerArrayGlsl(2)}
+${bayerArrayGlsl(4)}
+${bayerArrayGlsl(8)}
 out vec4 fragColor;
 
 // Luminancia perceptual (Rec. 709).
@@ -84,7 +100,9 @@ void main() {
     -s * centerP.x + c * centerP.y
   );
 
-  vec2 uv = clamp(centerQ / uResolution, vec2(0.0), vec2(1.0));
+  // Bayer muestrea por píxel; AM, una sola vez por celda.
+  vec2 sampleQ = uAlgorithm == 1 ? q : centerQ;
+  vec2 uv = clamp(sampleQ / uResolution, vec2(0.0), vec2(1.0));
   vec3 src = texture(uImage, uv).rgb;
   float lum = luma(src);
   // Color del punto: original (modo color) o tinta uniforme (grises/DTF).
@@ -101,6 +119,25 @@ void main() {
   // Umbral mínimo: recorta puntos residuales en altas luces (ruido).
   coverage = (coverage - uMinThreshold) / max(1.0 - uMinThreshold, 1e-4);
   coverage = clamp(coverage, 0.0, 1.0);
+
+  if (uAlgorithm == 1) {
+    // Ordered dithering: tinta si la cobertura supera el umbral Bayer
+    // del píxel. Sin fade ni fusión: el umbral ya cuida blancos y negros.
+    ivec2 px = ivec2(floor(q));
+    int n = uBayerSize;
+    int idx = (px.y % n) * n + (px.x % n);
+    float t;
+    if (n == 2) t = BAYER2[idx];
+    else if (n == 4) t = BAYER4[idx];
+    else t = BAYER8[idx];
+    float a = coverage > t ? 1.0 : 0.0;
+    fragColor = vec4(inkColor, a);
+    if (uBgAlpha > 0.5) {
+      fragColor.rgb = mix(uBgColor, inkColor, a);
+      fragColor.a = 1.0;
+    }
+    return;
+  }
 
   // Suavizado de borde: ~1.5 px nominales, normalizado a la celda.
   float edge = 1.5 / max(uCellSize, 2.0);
